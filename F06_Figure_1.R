@@ -15,7 +15,13 @@ if(dir.exists(a[1])){
   d <- data.frame(study=study,key=i,s[,c("measure","n","PSUs","unit","estimate","lower95","upper95","status")])
   d[d$status=="empty domain",c("n","PSUs")] <- ""
 } else d <- src(a[1])
+d$key <- as.integer(d$key)
+stopifnot(identical(d$key,seq_len(nrow(d))))
 stopifnot(all(d$study==study),!anyDuplicated(d$key))
+# Refuse legacy outputs where missing residence was silently treated as an empty domain.
+n <- as.integer(d$n[match(c(1,4,5,6),d$key)])
+if (anyNA(n) || any(n<=0) || n[2]+n[3]!=n[1] || n[4]!=n[1])
+  stop("Residence groups do not reconcile. Regenerate results using the corrected F06 analysis.")
 write.csv(d,file.path(dest,paste0(study,"_Aggregate.csv")),row.names=FALSE,na="")
 ink <- "#132F42"; teal <- "#006D70"; pale <- "#D7E2E6"; warm <- "#A9471F"
 pdf(file.path(dest,paste0(study,"_Figure_1.pdf")),width=7.1,height=5.85,pointsize=11,useDingbats=FALSE)

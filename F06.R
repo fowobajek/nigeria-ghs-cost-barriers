@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# Nigeria GHS-Panel Wave 5 | F06 | Standalone SAP implementation | v0.3 | 2026-12-11
+# Nigeria GHS-Panel Wave 5 | F06 | Standalone SAP implementation | v0.4 | 2026-12-11
 study <- "F06"
 # Public copy omits the private audit targets in record() calls.
 # Run from any directory. Each script includes all of its own derivation and validation code.
@@ -55,6 +55,10 @@ nonneg <- function(x) is.finite(x) & x >= 0
 init_frame <- function() {
   cv <- read_module("secta_plantingw5")
   stopifnot(!anyDuplicated(keys(cv,"hhid")))
+  if (!"sector" %in% names(cv)) stop("Missing planting cover sector")
+  dictionary <- attr(cv$sector, "labels")
+  if (!all(c("1. URBAN","2. RURAL") %in% names(dictionary)) ||
+      !all(dictionary[c("1. URBAN","2. RURAL")] == 1:2)) stop("Unexpected cover sector dictionary")
   f <- cv[is.finite(cv$wt_cross_wave5) & cv$wt_cross_wave5>0,,drop=FALSE]
   f$ps <- keys(f,c("strata","cluster"))
   psus <<- unique(f[c("ps","strata")])
@@ -70,6 +74,9 @@ design_fields <- function(x) {
   i <- match(x$hhid,frame$hhid)
   x$w <- frame$wt_cross_wave5[i]
   x$ps <- frame$ps[i]
+  # Authoritative household residence, matched by hhid, never by row position.
+  x$sector <- as.numeric(frame$sector[i])
+  if (any(is.finite(x$w) & !x$sector %in% 1:2)) stop("Missing or invalid cover sector in design")
   x
 }
 
@@ -197,8 +204,17 @@ illness_reason <- function(linked,classified,q5_no,reason,downstream) {
 get_health <- function() {
   r <- roster("planting")
   h <- read_module("sect3_plantingw5"); h$linked_health <- TRUE
+  if (!"sector" %in% names(h)) stop("Missing independent sector check in health file")
+  h$health_sector <- as.numeric(h$sector)
   vars <- grep("^s3q",names(h),value=TRUE)
-  a <- design_fields(join(r,h,person_key,c(vars,"linked_health"),"current roster to planting health"))
+  a <- design_fields(join(r,h,person_key,c(vars,"linked_health","health_sector"),"current roster to planting health"))
+  valid <- is.finite(a$w)
+  disagree <- valid & (is.na(a$health_sector) | a$sector != a$health_sector)
+  record("Missing or discordant health sector in design",sum(disagree))
+  if (any(disagree)) stop("Sector does not agree across cover and health modules")
+  linkage[[length(linkage)+1L]] <<- data.frame(join="current roster to positive-weight planting cover by hhid",
+    rows=nrow(a),matched=sum(valid),unmatched=sum(!valid))
+  if(test) stopifnot(!"sector" %in% names(r), all(a$sector==1+a$hhid%%2))
   reasons <- as.matrix(a[paste0("s3q4_",1:3)])
   reason <- a$s3q3 %in% 1 & rowSums(reasons==1 | reasons==2,na.rm=TRUE)>0
   conflict <- a$s3q5 %in% 2 & (reason | !is.na(a$s3q6_1) | !is.na(a$s3q9_1))
@@ -249,6 +265,18 @@ analyse <- function() {
   urban <- prop("Cost-related nonconsultation, urban",d,d$cost,domain & d$sector %in% 1)
   rural <- prop("Cost-related nonconsultation, rural",d,d$cost,domain & d$sector %in% 2)
   report("Urban minus rural cost barrier",urban,"percentage points",100,rural,TRUE)
+  if (!length(urban$rows) || !length(rural$rows) || length(intersect(urban$rows,rural$rows)) ||
+      !setequal(c(urban$rows,rural$rows),main$rows) || urban$cases+rural$cases!=main$cases)
+    stop("Residence groups do not partition the primary sample and events")
+  record("Primary members with linked urban or rural sector",length(urban$rows)+length(rural$rows))
+  record("Primary events with linked urban or rural sector",urban$cases+rural$cases)
+  if (test) {
+    z <- tail(estimates,3)
+    stopifnot(all(vapply(z,function(v) v$status=="estimated",logical(1))),
+              all(d$hhid[urban$rows]%%2==0),all(d$hhid[rural$rows]%%2==1))
+    same(z[[3]]$estimate,z[[1]]$estimate-z[[2]]$estimate)
+    same(z[[3]]$lower95,100*(urban$m-rural$m-qt(.975,design_df)*linear_se(urban$u-rural$u)))
+  }
   minor <- binary(d$s3q9a__1)
   adjusted <- ifelse(d$cost==0,0,ifelse(is.finite(minor),1-minor,NA))
   if (any(domain & !is.finite(adjusted))) stop("Minor-illness response unresolved on sensitivity denominator")
@@ -283,8 +311,9 @@ make_fixture <- function() {
   cv <- data.frame(hhid=1:48,cluster=rep(1:8,each=6),strata=rep(1:2,each=24),
     wt_cross_wave5=1+((1:48)%%3)/4,sector=1+(1:48)%%2,interview_result=1,zone=rep(1:2,each=24))
   save_sav <- function(name,x) haven::write_sav(x,file.path(input,paste0(name,".sav")))
-  save_sav("secta_plantingw5",cv)
-  p <- cv[rep(1:48,each=3),c("hhid","zone","sector")]
+  cv$sector <- haven::labelled(cv$sector,c("1. URBAN"=1,"2. RURAL"=2))
+  save_sav("secta_plantingw5",cv[rev(seq_len(nrow(cv))),])
+  p <- cv[rep(1:48,each=3),c("hhid","zone")]
   p$indiv <- rep(1:3,48); p$NEWMEMBER <- as.numeric(p$indiv==3); p$s1q4 <- ifelse(p$NEWMEMBER==0,1,NA_real_)
   p$s1q2 <- 1+(p$hhid+p$indiv)%%2; p$s1q6 <- c(34,66,15)[p$indiv]
   p$s1q6[p$hhid==1 & p$indiv==1] <- 14
@@ -317,7 +346,8 @@ make_fixture <- function() {
   edge <- tail(which(nobody),1)
   h$s3q9a__3[edge] <- NA_real_
   h$s3q9a__2[edge] <- 1
-  save_sav("sect3_plantingw5",h)
+  h$sector <- cv$sector[match(h$hhid,cv$hhid)]
+  save_sav("sect3_plantingw5",h[rev(seq_len(nrow(h))),])
 }
 
 run <- function() {
@@ -371,10 +401,17 @@ run <- function() {
     history <- ledger[ledger$study %in% c(study,"ALL"),names(history),drop=FALSE]
     if(!nrow(history)) stop("Study history contains no entries for ",study)
   }
+  if (!any(history$study=="F06" & history$event=="deviation" &
+           grepl("F06 v0.4",history$detail,fixed=TRUE))) {
+    history <- rbind(history,data.frame(study="F06",date_utc="2026-12-11",event="deviation",
+      inspection_stage="after initial results and before corrected comparison",
+      detail="F06 v0.4 restores sector from the planting cover by hhid after omission in v0.3.",
+      basis="Prespecified urban minus rural contrast. Primary definition unchanged."))
+  }
   save_table(history,"study_history")
   save_table(history[history$event=="deviation",,drop=FALSE],"deviation_log")
   if(length(estimates)) save_table(do.call(rbind,estimates),"survey_estimates")
-  writeLines(c(paste("Study",study),"Nigeria GHS-Panel Wave 5 v03",
+  writeLines(c(paste("Study",study,"implementation v0.4, SAP v0.3"),"Nigeria GHS-Panel Wave 5 v03",
     paste("Execution time (UTC)",format(Sys.time(),tz="UTC",usetz=TRUE)),
     paste("Synthetic fixture",test),paste("haven",packageVersion("haven")),
     "Restricted exclusion logs contain roster keys. Keep them within controlled storage. Review aggregate cells and related margins before release.",

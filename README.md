@@ -1,6 +1,6 @@
 # Cost as a reason for nonconsultation
 
-Standalone replication code for F06, Nigeria General Household Survey Panel Wave 5 (2023–24), public use release v03. Obtain the SPSS files separately under the [World Bank Microdata Library terms](https://microdata.worldbank.org/catalog/6410). No survey data or study estimates are distributed here.
+Standalone F06 implementation v0.4 for SAP v0.3, Nigeria General Household Survey Panel Wave 5 (2023–24), public use release v03. Obtain the SPSS files separately under the [World Bank Microdata Library terms](https://microdata.worldbank.org/catalog/6410). No survey data or study estimates are distributed here.
 
 ## Reproduction
 
@@ -17,7 +17,11 @@ The last command constructs a display CSV and a vector PDF from completed output
 
 ## Interpretation
 
-The frozen roster join leaves sector unavailable. Treat both residence domains and the contrast as unavailable. Do not interpret the empty rows as population counts or prevalence estimates.
+The primary measure is the weighted proportion of ill or injured members who reported cost as a reason for consulting nobody about their leading condition. The secondary residence comparison uses that same denominator within each sector. The difference is urban minus rural in percentage points, with the full stratified design retained for the joint Taylor variance. The intervals for the two proportions use the logit scale.
+
+## Correction to the original implementation
+
+The original roster join omitted residence. Version 0.4 obtains sector from the post-planting household cover by hhid, checks it against the health file and verifies that the two domains partition all eligible members and events. The fixture has no roster sector and deliberately changes source row order. The display script rejects legacy empty residence rows. Figure 1 still describes reasons for nonconsultation. The residence comparison is in the aggregate CSV.
 
 ## Audit checks
 
